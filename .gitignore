@@ -3,5 +3,6 @@ __pycache__/
 *.pyc
 summary_*.md
 album*.zip
+token.txt
 testFiles/
 

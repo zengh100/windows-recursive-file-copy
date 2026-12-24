@@ -4,6 +4,7 @@ A Windows-only command-line tool to recursively copy files from a source directo
 
 ## Features
 - **Windows Native & MTP Support:** Works with standard drive letters (`C:\`, `D:\`), network shares (`\\Server\Share`), and Windows Explorer device paths (`This PC\Apple iPhone\Internal Storage\DCIM`).
+- **File Extension Filtering (`--extensions`):** Copy only specific file types (e.g., `.jpg`, `.heic`, `.mov`) while ignoring unwanted files.
 - **Silent Overwrite:** Overwrites existing files in the target directory without pausing.
 - **Single-Line Live Progress:** Displays real-time folder count, file count, failures, and completion percentage on a single console line.
 - **Markdown Summary Audit:** Saves a timestamped report (`summary_YYYYMMDD_HHMMSS_mmm.md`) in the target directory.
@@ -25,25 +26,31 @@ Copies files and prompts you at the end whether to delete the copied files from 
 .venv\Scripts\python.exe copy_files.py "D:\SourceFolder" "E:\TargetFolder"
 ```
 
-### 2. Copy Only (`--removeFiles 1`)
+### 2. Filter Specific File Types (`--extensions` / `--ext`)
+Copy only photos and videos (`.jpg`, `.heic`, `.mov`) from your iPhone:
+```cmd
+.venv\Scripts\python.exe copy_files.py "This PC\Apple iPhone\Internal Storage\DCIM" "C:\Backups\iPhone" --extensions .jpg .heic .mov --removeFiles 1
+```
+*(You can pass space-separated or comma-separated extensions, with or without leading dots, such as `--ext jpg,heic,mov`.)*
+
+### 3. Copy Only (`--removeFiles 1`)
 Copies files and leaves all source files untouched:
 ```cmd
 .venv\Scripts\python.exe copy_files.py "D:\SourceFolder" "E:\TargetFolder" --removeFiles 1
 ```
 
-### 3. Copy and Automatically Remove Source Files (`--removeFiles 2`)
+### 4. Copy and Automatically Remove Source Files (`--removeFiles 2`)
 Copies files and immediately deletes successfully copied files from the source:
 ```cmd
 .venv\Scripts\python.exe copy_files.py "This PC\Apple iPhone\Internal Storage\DCIM\100APPLE" "C:\Users\You\Pictures\iPhoneBackup" --removeFiles 2
 ```
 
-### 4. Deferred Cleanup from Latest Summary (`--removeFiles 2` without source/target)
-If you previously ran the script with `--removeFiles 1` (or answered `n` to the prompt), you can delete the copied files later using the latest summary report:
+### 5. Deferred Cleanup from Latest Summary (`--removeFiles 2` + `--targetDir`)
+If you previously ran the script with `--removeFiles 1` (or answered `n` to the prompt), you can delete the copied files later by pointing `--targetDir` to your backup folder:
 ```cmd
-cd C:\Users\You\Pictures\iPhoneBackup
-C:\Path\To\.venv\Scripts\python.exe C:\Path\To\copy_files.py --removeFiles 2
+.venv\Scripts\python.exe copy_files.py --removeFiles 2 --targetDir "C:\Users\You\Pictures\iPhoneBackup"
 ```
-- Reads the newest `summary_*.md` in the current directory (or `.\target_directory` if present).
+- Reads the newest `summary_*.md` in the specified `--targetDir` (or defaults to `.\target_directory` / current directory if omitted).
 - Exits immediately if no summary exists or if `removedFromSourceDir` is already present.
 - Deletes successfully copied files and generates a new summary file with a new timestamp containing the `removedFromSourceDir` column.
 

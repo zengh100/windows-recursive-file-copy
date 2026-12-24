@@ -39,6 +39,28 @@ def is_standard_path(path_str: str) -> bool:
     return bool(re.match(r"^([a-zA-Z]:\\|\\\\)", path_str)) and os.path.exists(path_str)
 
 
+def normalize_extensions(ext_list: list[str] | None) -> set[str] | None:
+    """Normalizes file extensions into lowercase with a leading dot (e.g., {'.jpg', '.heic', '.mov'})."""
+    if not ext_list:
+        return None
+    normalized = set()
+    for item in ext_list:
+        for part in item.split(","):
+            cleaned = part.strip().lower()
+            if cleaned:
+                if not cleaned.startswith("."):
+                    cleaned = "." + cleaned
+                normalized.add(cleaned)
+    return normalized if normalized else None
+
+
+def matches_extension(filename: str, allowed_exts: set[str] | None) -> bool:
+    """Returns True if allowed_exts is None or the filename ends with one of the allowed extensions."""
+    if not allowed_exts:
+        return True
+    return Path(filename).suffix.lower() in allowed_exts
+
+
 def get_shell_folder(shell_app, path_str: str):
     """Resolves a standard path or a 'This PC\\Apple iPhone\\...' path into a Shell Folder object."""
     if os.path.exists(path_str):
@@ -61,8 +83,8 @@ def get_shell_folder(shell_app, path_str: str):
     return curr_folder
 
 
-def scan_standard_dir(src_root: Path):
-    """Scans a normal Windows filesystem directory."""
+def scan_standard_dir(src_root: Path, allowed_exts: set[str] | None = None):
+    """Scans a normal Windows filesystem directory with optional extension filtering."""
     folders = set()
     files = []
     folders.add(Path("."))
@@ -72,21 +94,23 @@ def scan_standard_dir(src_root: Path):
         for d in dirs:
             folders.add(rel_root / d)
         for f in filenames:
-            files.append((rel_root / f, Path(root) / f))
+            if matches_extension(f, allowed_exts):
+                files.append((rel_root / f, Path(root) / f))
     return len(folders), files
 
 
-def scan_mtp_dir(shell_folder, rel_path: Path = Path(".")):
-    """Recursively scans a Windows Shell / MTP folder (e.g., iPhone)."""
+def scan_mtp_dir(shell_folder, rel_path: Path = Path("."), allowed_exts: set[str] | None = None):
+    """Recursively scans a Windows Shell / MTP folder (e.g., iPhone) with optional extension filtering."""
     folder_count = 1
     files = []
     for item in shell_folder.Items():
         if item.IsFolder:
-            sub_count, sub_files = scan_mtp_dir(item.GetFolder, rel_path / item.Name)
+            sub_count, sub_files = scan_mtp_dir(item.GetFolder, rel_path / item.Name, allowed_exts)
             folder_count += sub_count
             files.extend(sub_files)
         else:
-            files.append((rel_path / item.Name, item))
+            if matches_extension(item.Name, allowed_exts):
+                files.append((rel_path / item.Name, item))
     return folder_count, files
 
 
@@ -319,6 +343,19 @@ def main():
         help="Target directory path (e.g., C:\\Backup\\Photos)",
     )
     parser.add_argument(
+        "--targetDir",
+        "--target",
+        dest="target_flag",
+        help="Custom target directory path (especially useful with standalone '--removeFiles 2')",
+    )
+    parser.add_argument(
+        "--extensions",
+        "--ext",
+        dest="extensions",
+        nargs="+",
+        help="Filter specific file extensions (e.g., --extensions .jpg .heic .mov or --extensions jpg,heic,mov)",
+    )
+    parser.add_argument(
         "--removeFiles",
         "--removeFile",
         dest="remove_files",
@@ -330,30 +367,40 @@ def main():
 
     args = parser.parse_args()
 
+    # Standalone --removeFiles 2 mode (no source directory supplied)
     if args.remove_files == 2 and args.source is None and args.target is None:
-        default_target = Path.cwd() / "target_directory"
-        if not default_target.exists():
-            default_target = Path.cwd()
-        handle_deferred_removal(default_target)
+        if args.target_flag:
+            deferred_target = Path(args.target_flag)
+        else:
+            default_target = Path.cwd() / "target_directory"
+            deferred_target = default_target if default_target.exists() else Path.cwd()
+        handle_deferred_removal(deferred_target)
         return
 
-    if args.remove_files == 2 and args.source is not None and args.target is None:
+    # --removeFiles 2 with 1 positional argument treated as target directory (if --targetDir not used)
+    if args.remove_files == 2 and args.source is not None and args.target is None and not args.target_flag:
         handle_deferred_removal(Path(args.source))
         return
 
-    if not args.source or not args.target:
+    resolved_target = args.target_flag or args.target
+
+    if not args.source or not resolved_target:
         parser.error("source and target directories are required unless running standalone '--removeFiles 2'.")
 
     src_str = args.source
-    dst_root = Path(args.target)
+    dst_root = Path(resolved_target)
     dst_root.mkdir(parents=True, exist_ok=True)
+    allowed_exts = normalize_extensions(args.extensions)
+
+    if allowed_exts:
+        print(f"Filtering file extensions: {', '.join(sorted(allowed_exts))}")
 
     shell_app = None
 
     if is_standard_path(src_str):
         src_root = Path(src_str)
         print("Scanning source directory...")
-        total_folders, file_list = scan_standard_dir(src_root)
+        total_folders, file_list = scan_standard_dir(src_root, allowed_exts=allowed_exts)
         records = copy_standard_files(src_root, dst_root, total_folders, file_list)
     else:
         if not HAS_WIN32:
@@ -365,7 +412,7 @@ def main():
             print(f"Error: Could not locate source path '{src_str}'.")
             sys.exit(1)
         print("Scanning MTP/Shell source directory (this may take a moment for iPhones)...")
-        total_folders, file_list = scan_mtp_dir(src_shell)
+        total_folders, file_list = scan_mtp_dir(src_shell, allowed_exts=allowed_exts)
         records = copy_mtp_files(shell_app, src_str, dst_root, total_folders, file_list)
 
     should_remove = False
