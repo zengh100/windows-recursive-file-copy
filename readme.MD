@@ -9,7 +9,7 @@ A Windows-only command-line tool to recursively copy files from a source directo
 - **Silent Overwrite (Default):** Overwrites existing files in the target directory without pausing when `--skipExisting` is not used.
 - **Single-Line Live Progress:** Displays real-time folder count, file count, skipped count, failures, elapsed time (`HH:MM:SS`), and completion percentage on a single console line for both copying and source cleanup.
 - **Markdown Summary Audit:** Saves a timestamped report (`summary_YYYYMMDD_HHMMSS_mmm.md`) in the target directory.
-- **Silent Source Cleanup (`--removeFiles` & `--removeSkipped`):** Silently deletes newly copied files (`copySuccess` = `True`)—and optionally `skipped` files when `--removeSkipped` is enabled—without per-file confirmation popups while leaving subfolders intact and skipping locked or protected files silently.
+- **Fast Batched Silent Source Cleanup (`--removeFiles` & `--removeSkipped`):** Groups MTP/iPhone deletions by folder with folder-lookup caching and executes batched `IFileOperation` transactions (`batch_size=100`) without per-file confirmation popups, leaving subfolders intact and skipping locked or protected files silently.
 
 ## Environment Setup
 1. Ensure **Python 3.10 or newer** is installed on your Windows PC.
@@ -78,7 +78,7 @@ If you previously ran the script with `--removeFiles 1` (or answered `n` to the 
 ```
 - Reads the newest `summary_*.md` in the specified `--targetDir` (or defaults to `.\target_directory` / current directory if omitted).
 - Exits immediately if no summary exists or if `removedFromSourceDir` is already present.
-- Silently deletes eligible files and generates a new summary file with a new timestamp containing the `removedFromSourceDir` column.
+- Silently deletes eligible files in batches and generates a new summary file with a new timestamp containing the `removedFromSourceDir` column.
 
 ## Notes for iPhone Users
 - Unlock your iPhone and tap **Trust** when connecting via USB before running the script.

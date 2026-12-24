@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
@@ -54,6 +55,25 @@ def print_status(
     sys.stdout.flush()
 
 
+def print_removal_status(
+    processed: int,
+    total_to_remove: int,
+    removed_count: int,
+    start_time: float,
+):
+    pct = (processed / total_to_remove * 100) if total_to_remove > 0 else 100.0
+    elapsed_str = format_elapsed(time.monotonic() - start_time)
+    msg = (
+        f"\rRemoving [{processed}/{total_to_remove}], "
+        f"Removed [{removed_count}], "
+        f"Skipped/Locked [{processed - removed_count}], "
+        f"Elapsed [{elapsed_str}], "
+        f"Progress [{pct:6.2f}%]"
+    )
+    sys.stdout.write(msg.ljust(115))
+    sys.stdout.flush()
+
+
 def is_standard_path(path_str: str) -> bool:
     """Checks if a path is a standard drive letter or UNC path vs an MTP/Shell namespace path."""
     return bool(re.match(r"^([a-zA-Z]:\\|\\\\)", path_str)) and os.path.exists(path_str)
@@ -81,30 +101,11 @@ def matches_extension(filename: str, allowed_exts: set[str] | None) -> bool:
     return Path(filename).suffix.lower() in allowed_exts
 
 
-def get_shell_folder(shell_app, path_str: str):
-    """Resolves a standard path or a 'This PC\\Apple iPhone\\...' path into a Shell Folder object."""
+def get_shell_folder(shell_app, path_str: str, folder_cache: dict | None = None):
+    """Resolves a standard path or a 'This PC\\Apple iPhone\\...' path into a Shell Folder object with caching."""
     if os.path.exists(path_str):
         return shell_app.Namespace(os.path.abspath(path_str))
 
-    clean_path = re.sub(r"^(This PC\\|Computer\\)", "", path_str, flags=re.IGNORECASE)
-    parts = [p for p in clean_path.split("\\") if p]
-
-    # 17 = ssfDRIVES (This PC)
-    curr_folder = shell_app.Namespace(17)
-    for part in parts:
-        found = None
-        for item in curr_folder.Items():
-            if item.Name.lower() == part.lower():
-                found = item.GetFolder
-                break
-        if found is None:
-            return None
-        curr_folder = found
-    return curr_folder
-
-
-def get_mtp_shell_item(shell_app, path_str: str):
-    """Resolves a 'This PC\\Apple iPhone\\...\\file.ext' path into an IShellItem for silent deletion."""
     clean_path = re.sub(r"^(This PC\\|Computer\\)", "", path_str, flags=re.IGNORECASE)
     parts = [p for p in clean_path.split("\\") if p]
     if not parts:
@@ -112,25 +113,30 @@ def get_mtp_shell_item(shell_app, path_str: str):
 
     # 17 = ssfDRIVES (This PC)
     curr_folder = shell_app.Namespace(17)
-    for part in parts[:-1]:
+    traversed = []
+
+    for part in parts:
+        traversed.append(part.lower())
+        cache_key = "\\".join(traversed)
+        if folder_cache is not None and cache_key in folder_cache:
+            curr_folder = folder_cache[cache_key]
+            if curr_folder is None:
+                return None
+            continue
+
         found = None
         for item in curr_folder.Items():
             if item.Name.lower() == part.lower():
                 found = item.GetFolder
                 break
+
+        if folder_cache is not None:
+            folder_cache[cache_key] = found
         if found is None:
             return None
         curr_folder = found
 
-    target_name = parts[-1].lower()
-    for item in curr_folder.Items():
-        if not item.IsFolder and item.Name.lower() == target_name:
-            try:
-                pidl = shell.SHGetIDListFromObject(item)
-                return shell.SHCreateItemFromIDList(pidl, shell.IID_IShellItem)
-            except Exception:
-                return None
-    return None
+    return curr_folder
 
 
 def scan_standard_dir(src_root: Path, allowed_exts: set[str] | None = None):
@@ -310,13 +316,44 @@ def copy_mtp_files(
     return records
 
 
-def delete_mtp_item_silently(shell_app, src_path: str) -> bool:
-    """Deletes a single MTP/iPhone file silently using IFileOperation without confirmation popups."""
+def build_mtp_item_map(shell_folder) -> dict:
+    """Enumerates a shell folder once and returns {lowercase_filename: IShellItem}."""
+    item_map = {}
+    if shell_folder is None:
+        return item_map
     try:
-        shell_item = get_mtp_shell_item(shell_app, src_path)
-        if shell_item is None:
-            return False
+        for item in shell_folder.Items():
+            if not item.IsFolder:
+                try:
+                    pidl = shell.SHGetIDListFromObject(item)
+                    ishell_item = shell.SHCreateItemFromIDList(pidl, shell.IID_IShellItem)
+                    item_map[item.Name.lower()] = ishell_item
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return item_map
 
+
+def get_remaining_mtp_names(shell_folder) -> set[str]:
+    """Enumerates a shell folder once and returns a set of remaining lowercase filenames."""
+    remaining = set()
+    if shell_folder is None:
+        return remaining
+    try:
+        for item in shell_folder.Items():
+            if not item.IsFolder:
+                remaining.add(item.Name.lower())
+    except Exception:
+        pass
+    return remaining
+
+
+def execute_batched_mtp_delete(ishell_items: list) -> bool:
+    """Queues multiple IShellItems into a single IFileOperation transaction and executes silently."""
+    if not ishell_items:
+        return True
+    try:
         fo = pythoncom.CoCreateInstance(
             shell.CLSID_FileOperation,
             None,
@@ -329,13 +366,10 @@ def delete_mtp_item_silently(shell_app, src_path: str) -> bool:
             | shellcon.FOF_NOERRORUI
         )
         fo.SetOperationFlags(flags)
-        fo.DeleteItem(shell_item, None)
+        for s_item in ishell_items:
+            fo.DeleteItem(s_item, None)
         fo.PerformOperations()
-
-        if fo.GetAnyOperationsAborted():
-            return False
-
-        return get_mtp_shell_item(shell_app, src_path) is None
+        return True
     except Exception:
         return False
 
@@ -349,64 +383,108 @@ def is_eligible_for_removal(row: dict, remove_skipped: bool = False) -> bool:
     return False
 
 
-def remove_source_files(records: list, shell_app=None, remove_skipped: bool = False) -> list:
-    """Silently removes eligible files from source without removing subfolders."""
-    updated_records = []
-    to_remove = [r for r in records if is_eligible_for_removal(r, remove_skipped=remove_skipped)]
-    total_to_remove = len(to_remove)
+def remove_source_files(
+    records: list,
+    shell_app=None,
+    remove_skipped: bool = False,
+    batch_size: int = 100,
+) -> list:
+    """Silently removes eligible files from source using folder caching and batched IFileOperation calls."""
+    eligible_indices = [
+        idx for idx, r in enumerate(records)
+        if is_eligible_for_removal(r, remove_skipped=remove_skipped)
+    ]
+    total_to_remove = len(eligible_indices)
+
+    for row in records:
+        row["removedFromSourceDir"] = "False"
+
+    if total_to_remove == 0:
+        return records
+
     processed = 0
     removed_count = 0
     start_time = time.monotonic()
+    print_removal_status(0, total_to_remove, 0, start_time)
 
-    if HAS_WIN32:
+    # Separate standard filesystem paths from MTP/Shell paths
+    mtp_by_parent = defaultdict(list)
+
+    for idx in eligible_indices:
+        src_path = records[idx]["sourcePathFilename"]
+        if is_standard_path(src_path):
+            try:
+                os.remove(src_path)
+                records[idx]["removedFromSourceDir"] = "True"
+                removed_count += 1
+            except Exception:
+                records[idx]["removedFromSourceDir"] = "False"
+            processed += 1
+            print_removal_status(processed, total_to_remove, removed_count, start_time)
+        else:
+            parent_str = str(PureWindowsPath(src_path).parent)
+            file_name = PureWindowsPath(src_path).name
+            mtp_by_parent[parent_str].append((idx, file_name))
+
+    if mtp_by_parent and HAS_WIN32:
         try:
             pythoncom.CoInitialize()
         except Exception:
             pass
 
-    for row in records:
-        if not is_eligible_for_removal(row, remove_skipped=remove_skipped):
-            row["removedFromSourceDir"] = "False"
-            updated_records.append(row)
-            continue
+        if shell_app is None:
+            shell_app = win32com.client.Dispatch("Shell.Application")
 
-        src_path = row["sourcePathFilename"]
-        removed = False
+        folder_cache = {}
 
-        if os.path.exists(src_path):
-            try:
-                os.remove(src_path)
-                removed = True
-            except Exception:
-                removed = False
-        elif HAS_WIN32:
-            if shell_app is None:
-                shell_app = win32com.client.Dispatch("Shell.Application")
-            removed = delete_mtp_item_silently(shell_app, src_path)
+        for parent_str, entries in mtp_by_parent.items():
+            # Resolve parent folder once (cached across sibling folders)
+            parent_folder = get_shell_folder(shell_app, parent_str, folder_cache=folder_cache)
+            if parent_folder is None:
+                processed += len(entries)
+                print_removal_status(processed, total_to_remove, removed_count, start_time)
+                continue
 
-        if removed:
-            removed_count += 1
-        processed += 1
+            # Enumerate all items in this MTP folder once instead of per-file
+            item_map = build_mtp_item_map(parent_folder)
+            queued_entries = []
 
-        pct = (processed / total_to_remove * 100) if total_to_remove > 0 else 100.0
-        elapsed_str = format_elapsed(time.monotonic() - start_time)
-        msg = (
-            f"\rRemoving [{processed}/{total_to_remove}], "
-            f"Removed [{removed_count}], "
-            f"Skipped/Locked [{processed - removed_count}], "
-            f"Elapsed [{elapsed_str}], "
-            f"Progress [{pct:6.2f}%]"
-        )
-        sys.stdout.write(msg.ljust(115))
-        sys.stdout.flush()
+            for idx, file_name in entries:
+                s_item = item_map.get(file_name.lower())
+                if s_item is None:
+                    # File already missing on device
+                    processed += 1
+                    print_removal_status(processed, total_to_remove, removed_count, start_time)
+                else:
+                    queued_entries.append((idx, file_name, s_item))
 
-        row["removedFromSourceDir"] = str(removed)
-        updated_records.append(row)
+            # Execute deletions in batches via IFileOperation
+            for start in range(0, len(queued_entries), batch_size):
+                chunk = queued_entries[start:start + batch_size]
+                batch_ok = execute_batched_mtp_delete([c[2] for c in chunk])
 
-    if total_to_remove > 0:
-        print()
+                # If a batch fails partway due to a locked item, fall back to individual items for that chunk
+                if not batch_ok and len(chunk) > 1:
+                    for idx, file_name, s_item in chunk:
+                        execute_batched_mtp_delete([s_item])
 
-    return updated_records
+                processed += len(chunk)
+                # Update live progress immediately after batch executes
+                print_removal_status(processed, total_to_remove, removed_count, start_time)
+
+            # Single folder re-scan at the end to verify all deleted files accurately
+            if queued_entries:
+                remaining_names = get_remaining_mtp_names(parent_folder)
+                for idx, file_name, _ in queued_entries:
+                    if file_name.lower() not in remaining_names:
+                        records[idx]["removedFromSourceDir"] = "True"
+                        removed_count += 1
+                    else:
+                        records[idx]["removedFromSourceDir"] = "False"
+                print_removal_status(processed, total_to_remove, removed_count, start_time)
+
+    print()
+    return records
 
 
 def write_summary_md(target_dir: Path, records: list, include_removed_col: bool = False) -> Path:
@@ -479,7 +557,7 @@ def handle_deferred_removal(target_dir: Path, remove_skipped: bool = False):
         print(f"Summary '{latest_summary.name}' already contains 'removedFromSourceDir'. Exiting.")
         sys.exit(0)
 
-    print(f"Processing silent file removal from latest summary: {latest_summary.name}")
+    print(f"Processing silent batched file removal from latest summary: {latest_summary.name}")
     updated_records = remove_source_files(records, remove_skipped=remove_skipped)
 
     time.sleep(0.01)
