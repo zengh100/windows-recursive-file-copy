@@ -1,0 +1,33 @@
+write a python script to copy all files recursively from source directory to target directory
+- only to be used in Windows PC.
+- optional argument (--removeFiles): 
+  0 (default): ask if the user would like to remove the successfully copied files from source directory
+  1: do not remove copied files from source directory
+  2: remove copied files from source directory
+- required argument (when --removeFile is not 2): source directory and destination/target directory
+- when the only arguent is --removeFile and the value is 2, it should continue to read latest file target_directory/summary_[timestamp].md. 
+  + if the file doesn't exist, exit the program; else 
+     * if the fourth column "removedFromSourceDir", exit the program; else continue
+       & remove copied files from source directory
+       & if a file doesn't exist or cannot be removed, skip it (don't stop or pause)
+       & when finished all files, update the summary file with a fourth column added "removedFromSourceDir" with a new file name target_directory/summary_[timestamp].md. note the timestamp in the filename should be different.
+
+- keep sub-folder names into the target directory
+- if files already exist, overwrite them silently (do not pause to ask)
+- while copying, in the console, output dynamical message like 
+  "Folders [completed]/[Total], Files [completed]/[Total], Copy failed [number of failed files], Progress [??%]"
+  in the same line (so not overflow the screen)  
+- when finishing, report summary in a file target_directory/summary_[timestamp].md which have a table with columns:
+  + sourcePathFilename, targetPathFilename, and copySuccess
+- ask if the user would like to continue to remove the successfully copied files from source directory.
+  + no need to remove subfolders (seems I can only remove files from my iPhone through my Windows with iPhone connected to WIndows PC)
+  + if user agree to remove files, add the fourth column "removedFromSourceDir"
+  + if a file cannot be removed, skip it silently. Do not stop or pause.
+- In addition to the python script as a tool, also write
+  + file readme.MD to explain what the script does, how to set up the environment, how to use the tool
+  + a file that is to be used to set up the environment
+  + any other files I miss but would be useful otherwise
+
+
+
+  

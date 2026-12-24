@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+summary_*.md
+album*.zip
+testFiles/
+
