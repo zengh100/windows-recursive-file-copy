@@ -5,7 +5,17 @@ echo ==================================================
 echo Setting up Windows Recursive File Copy Environment
 echo ==================================================
 
-python --version >nul 2>&1
+:: Use py -3 if available (defaults to latest Python 3 on Windows), otherwise fallback to python
+py -3 --version >nul 2>&1
+if %errorlevel% equ 0 (
+    set "PYTHON_CMD=py -3"
+) else (
+    set "PYTHON_CMD=python"
+)
+
+echo Using Python command: %PYTHON_CMD%
+
+%PYTHON_CMD% --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo [ERROR] Python is not installed or not added to PATH.
     echo Please install Python 3.10+ from https://python.org
@@ -15,11 +25,13 @@ if %errorlevel% neq 0 (
 
 if not exist ".venv" (
     echo Creating virtual environment...
-    python -m venv .venv
+    %PYTHON_CMD% -m venv .venv
 )
 
 echo Activating virtual environment and installing dependencies...
 call .venv\Scripts\activate.bat
+
+:: Once activated, 'python' inside the .venv automatically points to the new interpreter
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 

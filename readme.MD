@@ -16,9 +16,20 @@ A Windows-only command-line tool to recursively copy files from a source directo
    ```cmd
    setup.bat
    ```
-   This creates a `.venv` folder and installs `pywin32` (required for communicating with iPhones/MTP devices via Windows Shell).
+   This detects `py -3` (or falls back to `python`), creates a `.venv` virtual environment, and installs `pywin32` (required for communicating with iPhones/MTP devices via Windows Shell).
 
-## Usage
+## Quick-Run Batch Wrappers
+Two convenience scripts are included for one-click transfers without manually activating `.venv`. Edit `SOURCE_DIR`, `TARGET_DIR`, or `EXTENSIONS` at the top of either file before running:
+
+- **`run_copy.bat`**: Copies all files from `SOURCE_DIR` to `TARGET_DIR`.
+- **`run_copy-v2.bat`**: Copies only specified file extensions (`.jpg .heic .mov` by default) from `SOURCE_DIR` to `TARGET_DIR`.
+
+Both scripts verify that `.venv` exists (prompting you to run `setup.bat` first if missing) and forward any extra CLI flags you pass to them:
+```cmd
+run_copy-v2.bat --removeFiles 1
+```
+
+## CLI Usage
 
 ### 1. Interactive Mode (`--removeFiles 0`, Default)
 Copies files and prompts you at the end whether to delete the copied files from the source:

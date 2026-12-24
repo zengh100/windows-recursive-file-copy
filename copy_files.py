@@ -5,7 +5,7 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 if os.name != "nt":
     print("Error: This script is designed to run on Windows PCs only.")
@@ -167,21 +167,35 @@ def copy_mtp_files(shell_app, src_str: str, dst_root: Path, total_folders: int, 
         target_dir = dst_root / rel_file.parent
         target_dir.mkdir(parents=True, exist_ok=True)
         full_dst = target_dir / shell_item.Name
-        full_src_display = str(Path(src_str) / rel_file)
+        full_src_display = str(PureWindowsPath(src_str) / PureWindowsPath(rel_file))
         success = False
 
         try:
             if full_dst.exists():
                 full_dst.unlink()
+
             dst_shell_folder = shell_app.Namespace(str(target_dir.resolve()))
             dst_shell_folder.CopyHere(shell_item, COPY_FLAGS)
 
-            for _ in range(100):
-                if full_dst.exists() and full_dst.stat().st_size > 0:
-                    success = True
-                    break
+            src_size = getattr(shell_item, "Size", -1)
+
+            # Wait up to 30 seconds for the file to appear and finish writing
+            for _ in range(300):
+                if full_dst.exists():
+                    dst_size = full_dst.stat().st_size
+                    if src_size == 0:
+                        success = True
+                        break
+                    if src_size > 0 and dst_size >= src_size:
+                        success = True
+                        break
+                    if src_size < 0 and dst_size > 0:
+                        success = True
+                        break
                 time.sleep(0.1)
-            if not success and full_dst.exists():
+
+            # Handle cases where source size is unknown and file is legitimately 0 bytes
+            if not success and full_dst.exists() and src_size <= 0:
                 success = True
         except Exception:
             success = False
